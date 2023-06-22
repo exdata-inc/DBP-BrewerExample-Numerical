@@ -1,0 +1,23 @@
+{
+    "@content": "https://exdata.co.jp/dbp/schema",
+    "@type": "RWDataset",
+    "name": "Exampleで観測した経路データ",
+    "structureInfo": "https://example.com/data-structure",
+    "data": [
+        {
+            "time":"2023-03-21 10:20",
+            "longitude": "136.9707956",
+            "latitude": "35.1571211"
+        },
+        {
+            "time":"2023-03-21 10:21",
+            "longitude": "136.9716754",
+            "latitude": "35.1570685"
+        },
+        {
+            "time":"2023-03-21 10:22",
+            "longitude": "136.9725551",
+            "latitude": "35.1570158"
+        }
+    ]
+}
