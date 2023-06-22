@@ -1,0 +1,6 @@
+{
+    "@content": "https://exdata.co.jp/dbp/schema",
+    "@type": "RWDataset",
+    "name": "Exampleで観測した経路データ",
+    "structureInfo": "https://example.com/data-structure" 
+}
