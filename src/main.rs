@@ -7,8 +7,12 @@ extern crate env_logger as logger;
 // use serde_json::{Result};
 use std::fs::File;
 use std::io::Read;
+use prost_types::SourceContext;
+use std::error::Error;
+
 use serde::{Deserialize, Serialize};
 use clap::Parser;
+use serde_json::Value;
 
 mod json_ld_loader;
 
@@ -37,16 +41,21 @@ struct Dataset {
     data: Vec<Data>,
 }
 
-// async fn fetch_json_data(url: &str) -> Result<Value, Box<dyn Error>>{
-//     // コマンドライン引数で指定したURLからJsonファイルを読み込む
-//     let client = Client::new();
-//     let response = client.get(url).send().await?;
-//     if !response.status().is_success(){
-//         return Err("Request failed with a non-success status".into());
-//     }
-//     let json_data : Value = response.j;
-//     Ok(json_data)
-// }
+
+
+async fn fetch_json_data(url:String) -> Result<Value, Box<dyn Error>>{
+    let contents = reqwest::get(url.as_str()).await?;
+
+    if !contents.status().is_success(){
+        return Err("Request failed with a non-success status".into());
+    }
+
+    let json_text = contents.text().await?;
+    let json_data  :Value = serde_json::from_str(&json_text)?;
+
+    Ok(json_data)
+    
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -55,9 +64,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let url = args.json_ld;
 
-    let contents = reqwest::get(url.as_str()).await?.text().await?;
+    match fetch_json_data(url).await {
+        Ok(json_data) => {
+            if let Some(obj) = json_data.as_object() {
+                for key in obj.keys(){
+                    println!("Key: {}", key);
+                }
+                for value in obj.values(){
+                    println!("Value: {}", value);
+                }
+            }
+        }
+        Err(err) => eprintln!("Error : {}", err),
+    }
 
-    println!("{:?}", contents);
     Ok(())
 
     
