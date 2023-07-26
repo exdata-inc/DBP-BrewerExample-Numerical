@@ -1,8 +1,24 @@
+#[macro_use]
+extern crate log;
+extern crate env_logger as logger;
+
 // use serde_json::{json, Result};
-use serde_json::{Result};
+
+// use serde_json::{Result};
 use std::fs::File;
 use std::io::Read;
 use serde::{Deserialize, Serialize};
+use clap::Parser;
+
+mod json_ld_loader;
+
+#[derive(Parser, Debug)]
+#[command(author, version, about, long_about = None)]
+struct Args {
+    #[arg(short = 'j', long = "json_ld", value_name = "RealWorldDataset JSON-LD List API URL", default_value = "https://dev-rwdb.srv.exdata.co.jp/api/v0/dataset/1/?format=json")]
+    json_ld: String,
+}
+
 
 fn round_to_decimal_places(value: f64, decimal_places: u32) -> f64 {
     let multiplier = 10_f64.powi(decimal_places as i32);
@@ -21,58 +37,28 @@ struct Dataset {
     data: Vec<Data>,
 }
 
+// async fn fetch_json_data(url: &str) -> Result<Value, Box<dyn Error>>{
+//     // コマンドライン引数で指定したURLからJsonファイルを読み込む
+//     let client = Client::new();
+//     let response = client.get(url).send().await?;
+//     if !response.status().is_success(){
+//         return Err("Request failed with a non-success status".into());
+//     }
+//     let json_data : Value = response.j;
+//     Ok(json_data)
+// }
 
-fn main()->Result<()> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // get request
     
-    // json file path
-    let _datainfo1_file_path = "./src/data/datainfo1.json";
-    let _databrewer_file_path = "./src/brewer/databrewer.json";
-    
-    // open json files
-    
-    let  mut datainfo1_file = File::open(_datainfo1_file_path).expect("cannot open datainfo1 file");
-    let  mut databrewer_file = File::open(_databrewer_file_path).expect("cannot open datainfo1 file");
-    
-    let mut datainfo1_contents = String::new();
-    let mut databrewer_contents = String::new();
-    datainfo1_file.read_to_string(&mut datainfo1_contents).expect("cannot read json file");
-    databrewer_file.read_to_string(&mut databrewer_contents).expect("cannot read json file");
-    
-    
-    // parse json
-    // let datainfo1_json:Value = serde_json::from_str(&datainfo1_contents).expect("faild to paese json");
-    // let databrewer_json:Value = serde_json::from_str(&databrewer_contents).expect("faild to paese json");
-    let dataset: Dataset = serde_json::from_str(&datainfo1_contents).expect("faild to paese json");
-    let data = dataset.data;
-    
-    // for item in data {
-    //     println!("{:?}", item.longitude);
-    // }
+    let args = Args::parse();
+    let url = args.json_ld;
 
-    // // JSONオブジェクトを作成
-    // let data = json!({
-    //     "name": "John Doe",
-    //     "age": 30,
-    //     "city": "Tokyo"
-    // });
+    let contents = reqwest::get(url.as_str()).await?.text().await?;
 
-
-    // // JSONを文字列にシリアライズ
-    // let json_str = serde_json::to_string(&data)?;
-
-    // // JSONファイルに書き込み
-    // let mut file = File::create("example.json")
-    //     .map_err(|err| serde_json::Error::custom(err.to_string()))?;
-    // file.write_all(json_str.as_bytes())
-    //     .map_err(|err| serde_json::Error::custom(err.to_string()))?;
-
-
-
-    for item in data{
-        let longitude_value = item.longitude.parse().unwrap();
-        let rounded_longitude = round_to_decimal_places(longitude_value, 4);
-        println!("{}", rounded_longitude);
-    }
-
+    println!("{:?}", contents);
     Ok(())
+
+    
 }
