@@ -278,6 +278,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e496a50fda8aacccc86d7529e2c1e0892dbd0f898a6b5645b5561b89c3210efa"
 
 [[package]]
+name = "csv"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "626ae34994d3d8d668f4269922248239db4ae42d538b14c398b74a52208e8086"
+dependencies = [
+ "csv-core",
+ "itoa",
+ "ryu",
+ "serde",
+]
+
+[[package]]
+name = "csv-core"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b2466559f260f48ad25fe6317b3c8dac77b5bdb5763ac7d9d6103530663bc90"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "dbp_schema"
 version = "0.0.1"
 source = "git+https://github.com/exdata-inc/dbp-schema.git?rev=07e7ba736a08008e112a7297eb9f726d51bf297b#07e7ba736a08008e112a7297eb9f726d51bf297b"
@@ -352,6 +373,7 @@ version = "0.1.0"
 dependencies = [
  "async-recursion",
  "clap",
+ "csv",
  "dbp_schema",
  "env_logger",
  "log",
