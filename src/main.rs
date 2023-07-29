@@ -14,19 +14,16 @@ use serde::{Deserialize, Serialize};
 use clap::Parser;
 use serde_json::Value;
 
+mod data_brewer_micro;
+
 mod json_ld_loader;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 struct Args {
-    #[arg(short = 'j', long = "json_ld", value_name = "RealWorldDataset JSON-LD List API URL", default_value = "https://dev-rwdb.srv.exdata.co.jp/api/v0/dataset/1/?format=json")]
+    // #[arg(short = 'j', long = "json_ld", value_name = "RealWorldDataset JSON-LD List API URL", default_value = "https://dev-rwdb.srv.exdata.co.jp/api/v0/dataset/1/?format=json")]
+    #[arg(short = 'j', long = "json_ld", value_name = "RealWorldDataset JSON-LD List API URL", default_value = "http://192.168.207.235:12342/test.csv")]
     json_ld: String,
-}
-
-
-fn round_to_decimal_places(value: f64, decimal_places: u32) -> f64 {
-    let multiplier = 10_f64.powi(decimal_places as i32);
-    (value * multiplier).round() / multiplier
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -57,6 +54,37 @@ async fn fetch_json_data(url:String) -> Result<Value, Box<dyn Error>>{
     
 }
 
+async fn fetch_csv_data(url:String) -> Result<String, Box<dyn Error>>{
+    let contents = reqwest::get(url.as_str()).await?;
+
+    if !contents.status().is_success(){
+        return Err("Request failed with a non-success status".into());
+    }
+
+    let csv_text = contents.text().await?;
+
+    Ok(csv_text)
+
+}
+
+async fn parse_csv_data(csv_text: String, column_index: usize) -> Result<Vec<String>, Box<dyn Error>>{
+    let mut rdr = csv::ReaderBuilder::new().has_headers(true).from_reader(csv_text.as_bytes());
+    let mut column_data = Vec::new();
+
+    for result in rdr.records() {
+        let record = result?;
+        if let Some(column) = record.get(column_index) {
+            column_data.push(column.to_owned());
+        }
+    }
+
+    if column_data.is_empty() {
+        return Err("No data found for the specified column".into());
+    } else {
+        return Ok(column_data);
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // get request
@@ -64,19 +92,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let url = args.json_ld;
 
-    match fetch_json_data(url).await {
-        Ok(json_data) => {
-            if let Some(obj) = json_data.as_object() {
-                for key in obj.keys(){
-                    println!("Key: {}", key);
+    // match fetch_json_data(url).await {
+    //     Ok(json_data) => {
+    //         if let Some(obj) = json_data.as_object() {
+    //             for key in obj.keys(){
+    //                 println!("Key: {}", key);
+    //             }
+    //             for value in obj.values(){
+    //                 println!("Value: {}", value);
+    //             }
+    //         }
+    //     }
+    //     Err(err) => eprintln!("Error : {}", err),
+    // }
+
+    // url叩いて持ってきたcsvファイルをとりあえず表示してみるか
+    match fetch_csv_data(url).await {
+        Ok(csv_text) => {
+            // 2列目を取り出す例
+            match parse_csv_data(csv_text, 2).await {
+                Ok(column_data) => {
+                    for data in column_data {
+                        let rounded_data = data_brewer_micro::round_to_decimal_places(data.parse().unwrap(), 2);
+                        println!("original data: {}", data);
+                        println!("rounded data: {}", rounded_data);
+                    }
                 }
-                for value in obj.values(){
-                    println!("Value: {}", value);
-                }
+                Err(e) => eprintln!("CSVデータの解析エラー: {}", e),
             }
         }
-        Err(err) => eprintln!("Error : {}", err),
-    }
+        Err(e) => eprintln!("CSVデータの取得エラー: {}", e),
+    }    
+
 
     Ok(())
 
