@@ -7,6 +7,7 @@ extern crate env_logger as logger;
 // use serde_json::{Result};
 use std::fs::File;
 use std::io::Read;
+use log::Record;
 use prost_types::SourceContext;
 use std::error::Error;
 
@@ -71,11 +72,20 @@ async fn parse_csv_data(csv_text: String, column_index: usize) -> Result<Vec<Str
     let mut rdr = csv::ReaderBuilder::new().has_headers(true).from_reader(csv_text.as_bytes());
     let mut column_data = Vec::new();
 
+
     for result in rdr.records() {
         let record = result?;
-        if let Some(column) = record.get(column_index) {
-            column_data.push(column.to_owned());
+
+        for (index, element) in record.iter().enumerate(){
+            if index == column_index{
+                let rounded_data = data_brewer_micro::round_to_decimal_places(element.parse().unwrap(), 2);
+                column_data.push(rounded_data.to_string().to_owned());
+            }    
+            else{
+                column_data.push(element.to_owned());
+            }
         }
+        
     }
 
     if column_data.is_empty() {
@@ -110,12 +120,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match fetch_csv_data(url).await {
         Ok(csv_text) => {
             // 2列目を取り出す例
+            // println!("{}", csv_text);
             match parse_csv_data(csv_text, 2).await {
                 Ok(column_data) => {
                     for data in column_data {
-                        let rounded_data = data_brewer_micro::round_to_decimal_places(data.parse().unwrap(), 2);
-                        println!("original data: {}", data);
-                        println!("rounded data: {}", rounded_data);
+                        println!("converted data: {}", data);
                     }
                 }
                 Err(e) => eprintln!("CSVデータの解析エラー: {}", e),
