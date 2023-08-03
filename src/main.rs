@@ -8,7 +8,7 @@ extern crate env_logger as logger;
 use std::fs::File;
 use std::io::Read;
 use log::Record;
-use prost_types::SourceContext;
+use prost_types::{SourceContext, field};
 use std::error::Error;
 
 use serde::{Deserialize, Serialize};
@@ -68,30 +68,57 @@ async fn fetch_csv_data(url:String) -> Result<String, Box<dyn Error>>{
 
 }
 
-async fn parse_csv_data(csv_text: String, column_index: usize) -> Result<Vec<String>, Box<dyn Error>>{
+async fn parse_csv_data(csv_text: String, column_index: usize) -> Result<Vec<Vec<String>>, Box<dyn Error>>{
     let mut rdr = csv::ReaderBuilder::new().has_headers(true).from_reader(csv_text.as_bytes());
-    let mut column_data = Vec::new();
+    // let mut column_data = Vec::new();
 
+    let mut converted_string_data : Vec<Vec<String>> = Vec::new();
 
+    // let mut rows = rdr.records().collect::<Result<Vec<_>, _>>()?;
+    // let mut csv_string = String::new();
+
+    // for record in rows{
+    //     for (index, element) in record.iter().enumerate(){
+    //         if index == column_index{
+    //             let rounded_data = data_brewer_micro::round_to_decimal_places(element.parse().unwrap(), 2);
+    //         }
+    //     }
+
+    //     let row_str = record.iter().map(|field| field.to_string()).collect().join(",");
+    //     csv_string.push_str(&row_str);
+    //     csv_string.push('\n');
+    // }
+
+    // if csv_string.is_empty(){
+    //     return Err("No data found for the specified column".into());
+    // } else {
+    //     Ok(csv_string)
+    // }
+    
+    
     for result in rdr.records() {
         let record = result?;
+        let mut rounded_data;
+        let mut column_data = Vec::new();
 
         for (index, element) in record.iter().enumerate(){
             if index == column_index{
-                let rounded_data = data_brewer_micro::round_to_decimal_places(element.parse().unwrap(), 2);
-                column_data.push(rounded_data.to_string().to_owned());
+                rounded_data = data_brewer_micro::round_to_decimal_places(element.parse().unwrap(), 2);
+                column_data.push(rounded_data.to_string());
             }    
             else{
                 column_data.push(element.to_owned());
             }
         }
+
+        converted_string_data.push(column_data);
         
     }
 
-    if column_data.is_empty() {
+    if converted_string_data.is_empty() {
         return Err("No data found for the specified column".into());
     } else {
-        return Ok(column_data);
+        return Ok(converted_string_data);
     }
 }
 
@@ -122,9 +149,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // 2列目を取り出す例
             // println!("{}", csv_text);
             match parse_csv_data(csv_text, 2).await {
-                Ok(column_data) => {
-                    for data in column_data {
-                        println!("converted data: {}", data);
+                Ok(converted_csv_data) => {
+                    for row in converted_csv_data {
+                        println!("{:?}", row);
                     }
                 }
                 Err(e) => eprintln!("CSVデータの解析エラー: {}", e),
