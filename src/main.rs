@@ -77,6 +77,16 @@ impl From<reqwest::Error> for MyError {
         MyError(Box::new(error) as Box<dyn std::error::Error + Send>)
     }
 }
+
+impl From<String> for MyError {
+    fn from(error_msg: String) -> Self {
+        MyError(Box::new(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            error_msg,
+        )))
+    }
+}
+
 impl fmt::Display for MyError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}", self.0)
@@ -124,9 +134,8 @@ async fn supply_callback(_sxsv_clt: &sxutil::SXServiceClient, sp: api::Supply) {
             if v["brewerInput"]["url"].as_str().is_none() {
                 error!("Missing Input url");
             }
-
             let url = v["brewerInput"]["url"].as_str().unwrap();
-
+            println!("url : {}", url);
             let mut decimal_place = 0;
             let mut target_column_value = 0;
 
@@ -137,7 +146,6 @@ async fn supply_callback(_sxsv_clt: &sxutil::SXServiceClient, sp: api::Supply) {
                             if let Some(value) = arg["value"].as_str() {
                                 if let Ok(parsed_value) = value.parse::<usize>() {
                                     target_column_value = parsed_value;
-                                    println!()
                                 }
                             }
                         } else if key == "param1" {
@@ -150,9 +158,12 @@ async fn supply_callback(_sxsv_clt: &sxutil::SXServiceClient, sp: api::Supply) {
                     }
                 }
             }
+            println!("target_column_value : {}", target_column_value);
+            println!("decimal_place : {}", decimal_place);
 
             match fetch_csv_data(url).await {
                 Ok(csv_text) => {
+                    // println!("csv_text : {}", csv_text);
                     match parse_csv_data(csv_text, target_column_value, decimal_place).await {
                         Ok(converted_csv_data) => {
                             for row in converted_csv_data {
@@ -192,10 +203,9 @@ async fn fetch_csv_data(url: &str) -> Result<String, MyError> {
     };
 
     if !contents.status().is_success() {
-        return Err(MyError(Box::new(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            "Request failed with a non-success status",
-        ))));
+        let status_code = contents.status();
+        let error_msg = format!("Request failed with status code: {}", status_code);
+        return Err(MyError::from(error_msg));
     }
 
     let csv_text = match contents.text().await {
