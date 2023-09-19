@@ -14,7 +14,7 @@ use chrono::Local;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 // Synerex Library
 use synerex_api::api;
@@ -106,7 +106,7 @@ struct Dataset {
 }
 
 static SX_ADDR: once_cell::sync::OnceCell<String> = once_cell::sync::OnceCell::new();
-static SX_SERVICE_CLIENT: async_once_cell::OnceCell<Arc<Mutex<sxutil::SXServiceClient>>> =
+static SX_SERVICE_CLIENT: async_once_cell::OnceCell<Arc<RwLock<sxutil::SXServiceClient>>> =
     async_once_cell::OnceCell::new();
 
 async fn supply_callback(_sxsv_clt: &sxutil::SXServiceClient, sp: api::Supply) {
@@ -322,26 +322,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 arg_json,
             )
             .await;
-            Arc::new(Mutex::new(sx_service_client))
+            Arc::new(RwLock::from(sx_service_client))
         })
         .await;
     debug!(
         "SXServiceClient: {:?}",
-        SX_SERVICE_CLIENT.get().unwrap().lock().await
+        SX_SERVICE_CLIENT.get().unwrap().read().await
     );
 
     match &*args.mode {
         "subscribe" => {
             // Subscribe Mode
-            let spcb_async = Arc::from(sxutil::SupplyCallbackAsync {
-                func: Box::pin(|sxsv_clt: &sxutil::SXServiceClient, sp: api::Supply| {
-                    Box::pin(supply_callback(sxsv_clt, sp))
-                }),
+            let spcb: sxutil::SupplyHandler = Box::pin(|sxsv_clt, sp| {
+                Box::pin(supply_callback(sxsv_clt, sp))
             });
 
             let _loop_flag = sxutil::simple_subscribe_supply(
                 Arc::clone(&*SX_SERVICE_CLIENT.get().unwrap()),
-                spcb_async,
+                spcb,
             );
 
             loop {
