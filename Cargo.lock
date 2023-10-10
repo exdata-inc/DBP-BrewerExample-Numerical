@@ -898,9 +898,10 @@ dependencies = [
 [[package]]
 name = "json-ld-utils"
 version = "0.1.0"
-source = "git+https://github.com/exdata-inc/dbp-json-ld-utils.git?rev=dab466af84c1aa42fd4a17bdd2a49236a1cd098d#dab466af84c1aa42fd4a17bdd2a49236a1cd098d"
+source = "git+https://github.com/exdata-inc/dbp-json-ld-utils.git?rev=204ae5d49e10f1d44b1bf9f58930e5f2f8f4de11#204ae5d49e10f1d44b1bf9f58930e5f2f8f4de11"
 dependencies = [
  "async-recursion",
+ "chrono",
  "env_logger",
  "log",
  "reqwest",

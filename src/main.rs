@@ -13,12 +13,17 @@ use std::sync::Arc;
 use chrono::Local;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use tokio::sync::{Mutex, RwLock};
+use serde_json::{json, Value};
+use tokio::sync::RwLock;
 
 // Synerex Library
 use synerex_api::api;
 use synerex_proto;
+
+use json_ld_utils::{scan_json_ld_obj, AT_ID, AT_TYPE, AT_CONTEXT, DBP_BREWER_INPUT, DBP_DATASET, DBP_RWD_BREWING_DEMAND, SC_DISTRIBUTION, SC_NAME, SC_URL, DBP_BREWER_INFO, DBP_BREWING_ARGUMENT, DBP_KEY, DBP_RWD_BREWING_SUPPLY, SC_VALUE};
+
+mod protocols;
+mod utils;
 
 mod data_brewer_micro;
 
@@ -109,75 +114,109 @@ static SX_ADDR: once_cell::sync::OnceCell<String> = once_cell::sync::OnceCell::n
 static SX_SERVICE_CLIENT: async_once_cell::OnceCell<Arc<RwLock<sxutil::SXServiceClient>>> =
     async_once_cell::OnceCell::new();
 
-async fn supply_callback(_sxsv_clt: &sxutil::SXServiceClient, sp: api::Supply) {
-    let v: serde_json::Value = match serde_json::from_str(sp.arg_json.as_str()) {
-        Ok(value) => value,
-        Err(err) => {
-            error!("Error parsing JSON: {}", err);
-            return;
-        }
-    };
-    if v["@type"].as_str().is_none() {
-        error!("Unknown Supply Type! {:?}", v);
-    }
-    match v["@type"].as_str().unwrap() {
-        "rust:template" => {
-            info!("Rust Template Supply: {:?}", v);
-        }
-        _ => {
-            warn!("Unknown Supply: {:?}", v);
-        }
-    }
-    match v["brewerInfo"]["name"].as_str().unwrap() {
-        "roundOff" => {
-            println!("This is demand for this program");
-            if v["brewerInput"]["url"].as_str().is_none() {
-                error!("Missing Input url");
-            }
-            let url = v["brewerInput"]["url"].as_str().unwrap();
-            println!("url : {}", url);
-            let mut decimal_place = 0;
-            let mut target_column_value = 0;
 
-            if let Some(brewing_argument) = v["brewingArgument"].as_array() {
-                for arg in brewing_argument {
-                    if let Some(key) = arg["key"].as_str() {
-                        if key == "target_column_key" {
-                            if let Some(value) = arg["value"].as_str() {
-                                if let Ok(parsed_value) = value.parse::<usize>() {
-                                    target_column_value = parsed_value;
+async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
+    match dm.demand_name.as_str() {
+        DBP_RWD_BREWING_DEMAND => {
+            let mut v: serde_json::Value = serde_json::from_str(dm.arg_json.as_str()).unwrap();
+            if v[AT_TYPE].as_str().is_none() {
+                error!("Unknown Demand Type! {:?}", v);
+            }
+            match v[AT_TYPE].as_str().unwrap() {
+                DBP_RWD_BREWING_DEMAND => {
+                    info!("{} Message: {:?}", DBP_RWD_BREWING_DEMAND, v);
+                    scan_json_ld_obj(v.as_object_mut().unwrap(), 6, false).await;
+                    info!("{} Scanned Message: {:?}", DBP_RWD_BREWING_DEMAND, v);
+
+                    match v[DBP_BREWER_INFO][SC_NAME].as_str().unwrap() {
+                        "roundOff" => {
+                            println!("This is demand for this program");
+                            let data_store = v[DBP_BREWER_INPUT][0][DBP_DATASET][SC_DISTRIBUTION][0].as_object().unwrap();
+                            println!("data_store: {:?}", data_store);
+                            let mut decimal_place = 0;
+                            let mut target_column_value = 0;
+                
+                            if let Some(brewing_argument) = v[DBP_BREWING_ARGUMENT].as_array() {
+                                for arg in brewing_argument {
+                                    if let Some(key) = arg[DBP_KEY].as_str() {
+                                        if key == "target_column_key" {
+                                            if let Some(value) = arg[SC_VALUE].as_str() {
+                                                if let Ok(parsed_value) = value.parse::<usize>() {
+                                                    target_column_value = parsed_value;
+                                                }
+                                            }
+                                        } else if key == "param1" {
+                                            if let Some(value) = arg[SC_VALUE].as_str() {
+                                                if let Ok(parsed_value) = value.parse::<usize>() {
+                                                    decimal_place = parsed_value;
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        } else if key == "param1" {
-                            if let Some(value) = arg["value"].as_str() {
-                                if let Ok(parsed_value) = value.parse::<usize>() {
-                                    decimal_place = parsed_value;
-                                }
-                            }
+                            println!("target_column_value : {}", target_column_value);
+                            println!("decimal_place : {}", decimal_place);
+                
+                            // match fetch_csv_data(url).await {
+                            //     Ok(csv_text) => {
+                            //         // println!("csv_text : {}", csv_text);
+                            //         match parse_csv_data(csv_text, target_column_value, decimal_place).await {
+                            //             Ok(converted_csv_data) => {
+                            //                 for row in converted_csv_data {
+                            //                     println!("{:?}", row);
+                            //                 }
+                            //             }
+                            //             Err(e) => eprintln!("CSVデータの解析エラー: {}", e),
+                            //         }
+                            //     }
+                            //     Err(e) => eprintln!("CSVデータの取得エラー: {}", e),
+                            // }
+                        }
+                        _ => {
+                            println!("This is NOT demand for this program");
                         }
                     }
-                }
-            }
-            println!("target_column_value : {}", target_column_value);
-            println!("decimal_place : {}", decimal_place);
 
-            match fetch_csv_data(url).await {
-                Ok(csv_text) => {
-                    // println!("csv_text : {}", csv_text);
-                    match parse_csv_data(csv_text, target_column_value, decimal_place).await {
-                        Ok(converted_csv_data) => {
-                            for row in converted_csv_data {
-                                println!("{:?}", row);
-                            }
-                        }
-                        Err(e) => eprintln!("CSVデータの解析エラー: {}", e),
+                    let msg = json!({
+                        AT_CONTEXT: { "schema": "https://schema.org/" },
+                        AT_ID: "supply_node",
+                        AT_TYPE: DBP_RWD_BREWING_SUPPLY,
+                        SC_NAME: format!("Supply Message from SubscribeDemand mode node for Demand[{}]", v["schema:identifier"]),
+                        "schema:identifier": v["schema:identifier"],
+                    }).to_string();
+                    let sx_res = _sxsv_clt.propose_supply(&sxutil::SupplyOpts{
+                        id: 0,
+                        target: 0,
+                        name: DBP_RWD_BREWING_SUPPLY.to_string(),
+                        json: msg.clone(),
+                        cdata: api::Content { entity: vec![] },
+                    }).await;
+                    if sx_res > 0 {
+                        info!("Sent ProposeSupply msg, len: {}, id: {}", msg.len(), sx_res);
+                    } else {
+                        error!("Failed to send ProposeSupply msg");
                     }
                 }
-                Err(e) => eprintln!("CSVデータの取得エラー: {}", e),
+                &_ => {
+                    warn!("Ignore Demand: {:?} {:?}", dm.demand_name.as_str(), v);
+                }
             }
         }
-        _ => {
-            println!("This is NOT demand for this program");
+        &_ => {
+            info!("Possibly dbp:RealWorldDataBrewingDemand SelectSupply Message: {:?} {:?}", dm.demand_name.as_str(), dm);
+            if _sxsv_clt.ni.as_ref().unwrap().read().await.node_state.proposed_supply_index(dm.target_id) != -1 {
+                match _sxsv_clt.confirm(dm.id, dm.target_id).await {
+                    Ok(_) => {
+                        info!("Confirmed!");
+                    },
+                    Err(err) => {
+                        info!("Error: {:?}", err);
+                    },
+                };
+            } else {
+                info!("unmatch id. dm.target_id:{}", dm.target_id);
+            }
         }
     }
 }
@@ -271,7 +310,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Set your target channel types and nm here.
     let channel_types = vec![synerex_proto::JSON_DATA_SVC];
-    let nm = String::from(format!("RustTemp:{}", args.mode));
+    let nm = String::from(format!("BrewerTemp:{}", args.mode));
 
     // Register node and acquire Synerex server address.
     let sx_addr = match sxutil::register_node(
@@ -330,25 +369,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         SX_SERVICE_CLIENT.get().unwrap().read().await
     );
 
-    match &*args.mode {
-        "subscribe" => {
-            // Subscribe Mode
-            let spcb: sxutil::SupplyHandler = Box::pin(|sxsv_clt, sp| {
-                Box::pin(supply_callback(sxsv_clt, sp))
-            });
+    let dmcb: sxutil::DemandHandler = Box::pin(|sxsv_clt, dm| {
+        Box::pin(demand_callback(sxsv_clt, dm))
+    });
 
-            let _loop_flag = sxutil::simple_subscribe_supply(
-                Arc::clone(&*SX_SERVICE_CLIENT.get().unwrap()),
-                spcb,
-            );
+    let _loop_flag = sxutil::simple_subscribe_demand(
+        Arc::clone(&*SX_SERVICE_CLIENT.get().unwrap()),
+        dmcb,
+    );
 
-            loop {
-                tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
-            }
-        }
-        &_ => {
-            error!("Unknown Mode!");
-        }
+    loop {
+        tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
     }
 
     let finish_time = Local::now();
