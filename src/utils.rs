@@ -83,36 +83,36 @@ pub async fn update_storing_info(json_ld: &mut Map<String, Value>, dt_start: Opt
   };
 }
 
-pub async fn get_csv_files(org_url: &str, dt_start: DateTime<Local>, dt_end: DateTime<Local>, step: Duration) -> Result<Vec<Vec<String>>, Box<dyn std::error::Error>>{
+// pub async fn get_csv_files(org_url: &str, dt_start: DateTime<Local>, dt_end: DateTime<Local>, step: Duration, path_pattern: &str) -> Result<Vec<Vec<String>>, Box<dyn std::error::Error>>{
+pub async fn get_csv_files(org_url: &str, dt_start: DateTime<Local>, dt_end: DateTime<Local>, step: Duration, path_pattern: &str) -> Result<Vec<StringRecord>, Box<dyn std::error::Error>>{
   match org_url {
     _ if org_url.starts_with(protocols::FILE) => {    // Origin: Local File System
         let fs_org_template_path = org_url.replace(protocols::FILE, "");
         let mut dt = dt_start;
-        let mut gathered_string_data: Vec<Vec<String>> = Vec::new();
+        let mut gathered_csv_data: Vec<StringRecord> = Vec::new();
         while dt <= dt_end {
-          let year_str = dt.format("%Y").to_string();
-          let date_str = dt.format("%Y-%m-%d").to_string();
-          let data_set_path = format!("{}/{}/{}.csv",fs_org_template_path, year_str,date_str);
-          let file = std::fs::File::open(data_set_path)?;
-          let mut csv_reader = csv::ReaderBuilder::new().from_reader(file);
-          for result in csv_reader.records() {
-            let record = result?;
-            let mut column_data = Vec::new();
-            
-            record.iter().for_each(|element| {
-              column_data.push(element.to_owned());
-            });            
-            gathered_string_data.push(column_data);
+          match path_pattern{
+            "%Y/%Y-%m-%d.csv" => {
+              let year_str = dt.format("%Y").to_string();
+              let date_str = dt.format("%Y-%m-%d").to_string();
+              let data_set_path = format!("{}/{}/{}.csv",fs_org_template_path, year_str,date_str);
+              let file = std::fs::File::open(data_set_path)?;
+              let mut csv_reader = csv::ReaderBuilder::new().from_reader(file);
+              for result in csv_reader.records() {
+                let record = result?;
+                gathered_csv_data.push(record);
+              }
+              dt += step;
+            }
+            _ => return Err("unknown path pattern".into()),
           }
-          dt += step;
-          println!("dt: {}", dt);
         }
           
-          if gathered_string_data.is_empty() {
+          if gathered_csv_data.is_empty() {
             return Err("No data found for the specified column".into());
           } else {
-            return Ok(gathered_string_data);
-            }
+            return Ok(gathered_csv_data);
+          }
         },
         // _ if org_url.starts_with(protocols::FTP) => {},   // TODO: Implement this!
         // _ if org_url.starts_with(protocols::HTTP) => {},  // TODO: Implement this!

@@ -6,6 +6,7 @@ extern crate env_logger as logger;
 use std::env;
 use std::fmt;
 use std::sync::Arc;
+use csv::{StringRecord, ByteRecord};
 
 // Ecternal Library
 // use serde_json::{json, Result};
@@ -188,10 +189,7 @@ async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
                                                         );
                                                     }
                                                     Err(_) => {
-                                                        // 変換失敗
-                                                        eprintln!(
-                                                            "Cannot convert negative i64 to usize"
-                                                        );
+                                                        eprintln!("Cannot convert negative i64 to usize");
                                                     }
                                                 }
                                             }
@@ -226,17 +224,16 @@ async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
                                 Err(err) => eprintln!("Error: {}", err),
                             }
 
-                            let target_csv = utils::get_csv_files(&data_set_base_path, dt_start, dt_end, duration).await;
-                            println!("target_csv: {:?}", target_csv);
+                            let target_csv = utils::get_csv_files(&data_set_base_path, dt_start, dt_end, duration, pattern).await.unwrap();
+                            // println!("target_csv: {:?}", target_csv);
+                            
 
-                            // match read_csv_data(&data_set_path, target_column_index, decimal_place).await {
-                            //     Ok(converted_csv_data) => {
-                            //         for row in converted_csv_data {
-                            //             println!("{:?}", row);
-                            //         }
-                            //     }
-                            //     Err(e) => eprintln!("CSVデータの解析エラー: {}", e),
-                            // }
+                            match read_csv_data(target_csv, target_column_index, decimal_place).await {
+                                Ok(converted_csv_data) => {
+                                    println!("{:?}", converted_csv_data);
+                                }
+                                Err(e) => eprintln!("CSVデータの解析エラー: {}", e),
+                            }
 
                             // println!("target_column_value : {}", target_column_value);
                             // println!("decimal_place : {}", decimal_place);
@@ -363,33 +360,19 @@ async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
 // 最終目標としては，複数のcsvのpath，start,end timeを受け取って，結合した値がほしい．
 // イメージとしては，以下
 // async fn read_csv_data(base_file_path: &str,file_path: Vec<&str>, column_index: usize, decimal_place: usize,)として，file_pathの要素分読み込む
-async fn read_csv_data(
-    file_path: &str,
-    column_index: usize,
-    decimal_place: usize,
-) -> Result<Vec<Vec<String>>, Box<dyn std::error::Error>> {
-    let file = std::fs::File::open(file_path)?;
-    let mut csv_reader = csv::ReaderBuilder::new().from_reader(file);
-
+async fn read_csv_data(csv_data: Vec<StringRecord>, column_index: usize, decimal_place: usize,) -> Result<Vec<Vec<String>>, Box<dyn std::error::Error>> {
     let mut converted_string_data: Vec<Vec<String>> = Vec::new();
-
-    for result in csv_reader.records() {
-        let record = result?;
-        let mut rounded_data;
+    for record in csv_data {
         let mut column_data = Vec::new();
-
         for (index, element) in record.iter().enumerate() {
+            let rounded_data;
             if index == column_index {
-                rounded_data = data_brewer_micro::round_to_decimal_places(
-                    element.parse().unwrap(),
-                    decimal_place,
-                );
+                rounded_data = data_brewer_micro::round_to_decimal_places(element.parse().unwrap(), decimal_place);
                 column_data.push(rounded_data.to_string());
             } else {
                 column_data.push(element.to_owned());
             }
         }
-
         converted_string_data.push(column_data);
     }
 
