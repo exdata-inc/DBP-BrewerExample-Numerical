@@ -84,15 +84,16 @@ pub async fn update_storing_info(json_ld: &mut Map<String, Value>, dt_start: Opt
 }
 
 // pub async fn get_csv_files(org_url: &str, dt_start: DateTime<Local>, dt_end: DateTime<Local>, step: Duration, path_pattern: &str) -> Result<Vec<Vec<String>>, Box<dyn std::error::Error>>{
-pub async fn get_csv_files(org_url: &str, dt_start: DateTime<Local>, dt_end: DateTime<Local>, step: Duration, path_pattern: &str) -> Result<Vec<StringRecord>, Box<dyn std::error::Error>>{
+pub async fn get_csv_files(org_url: &str, dt_start: DateTime<Local>, dt_end: DateTime<Local>, step: Duration, path_pattern: &str) -> Result<Vec<Vec<StringRecord>>, Box<dyn std::error::Error>>{
   match org_url {
     _ if org_url.starts_with(protocols::FILE) => {    // Origin: Local File System
         let fs_org_template_path = org_url.replace(protocols::FILE, "");
         let mut dt = dt_start;
-        let mut gathered_csv_data: Vec<StringRecord> = Vec::new();
+        let mut gathered_csv_data: Vec<Vec<StringRecord>> = Vec::new();
         while dt <= dt_end {
           match path_pattern{
             "%Y/%Y-%m-%d.csv" => {
+              let mut csv_data_unit: Vec<StringRecord> = Vec::new();
               let year_str = dt.format("%Y").to_string();
               let date_str = dt.format("%Y-%m-%d").to_string();
               let data_set_path = format!("{}/{}/{}.csv",fs_org_template_path, year_str,date_str);
@@ -100,8 +101,9 @@ pub async fn get_csv_files(org_url: &str, dt_start: DateTime<Local>, dt_end: Dat
               let mut csv_reader = csv::ReaderBuilder::new().from_reader(file);
               for result in csv_reader.records() {
                 let record = result?;
-                gathered_csv_data.push(record);
+                csv_data_unit.push(record);
               }
+              gathered_csv_data.push(csv_data_unit);
               dt += step;
             }
             _ => return Err("unknown path pattern".into()),

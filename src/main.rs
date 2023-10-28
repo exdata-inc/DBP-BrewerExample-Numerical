@@ -5,8 +5,13 @@ extern crate env_logger as logger;
 // Standard Library
 use std::env;
 use std::fmt;
+use std::fs;
 use std::sync::Arc;
 use csv::{StringRecord, ByteRecord};
+use std::fs::File;
+use std::io::Write;
+use std::path::PathBuf;
+
 
 // Ecternal Library
 // use serde_json::{json, Result};
@@ -16,6 +21,8 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
+use tokio::io::AsyncWriteExt;
+use tokio::fs::OpenOptions;
 
 // Synerex Library
 use synerex_api::api;
@@ -25,6 +32,7 @@ use json_ld_utils::{
     scan_json_ld_obj, AT_CONTEXT, AT_ID, AT_TYPE, DBP_BASE_URL, DBP_BREWER_INFO, DBP_BREWER_INPUT,
     DBP_BREWING_ARGUMENT, DBP_DATASET, DBP_KEY, DBP_RWD_BREWING_DEMAND, DBP_RWD_BREWING_SUPPLY,
     DBP_TIME_PERIOD_END, DBP_TIME_PERIOD_START, SC_DISTRIBUTION, SC_NAME, SC_URL, SC_VALUE, DBP_PATTERN,
+    DBP_BREWER_OUTPUT_STORE,
 };
 
 mod protocols;
@@ -153,15 +161,24 @@ async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
                     info!("{} Message: {:?}", DBP_RWD_BREWING_DEMAND, v);
                     scan_json_ld_obj(v.as_object_mut().unwrap(), 6, false).await;
                     info!("{} Scanned Message: {:?}", DBP_RWD_BREWING_DEMAND, v);
-
+                    
                     match v[DBP_BREWER_INFO][SC_NAME].as_str().unwrap() {
                         "roundOff" => {
                             info!("This is demand for round_to_decimal_places program");
                             let data_set = v[DBP_BREWER_INPUT][0][DBP_DATASET][SC_DISTRIBUTION][0]
                                 .as_object()
                                 .unwrap();
-                            println!("data_set: {:?}", data_set);
+                            // println!("data_set: {:?}", data_set);
+                            let data_output_path = v[DBP_BREWER_OUTPUT_STORE][DBP_BASE_URL].as_str().unwrap();
+                            let data_output_path_pattern = v[DBP_BREWER_OUTPUT_STORE][DBP_PATTERN].as_str().unwrap();
+                            println!("data_output_pattern: {:?}", data_output_path_pattern);
                             let mut decimal_place: usize = 1; //?
+                            let dt_start:DateTime<Local>= Into::into(DateTime::parse_from_rfc3339(v[DBP_TIME_PERIOD_START].as_str().unwrap()).unwrap());
+                            let dt_end: DateTime<Local> = Into::into( DateTime::parse_from_rfc3339(v[DBP_TIME_PERIOD_END].as_str().unwrap()).unwrap());
+                            info!("dbp:time_period_start: {:?}", dt_start);
+                            info!("dbp:time_period_end: {:?}", dt_end);
+                            let duration = Duration::days(1);
+                            let data_set_pattern = data_set[DBP_PATTERN].as_str().unwrap();
                             let mut target_column_value: &str = "";
 
                             // set brewing argument
@@ -202,18 +219,16 @@ async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
                             }
 
                             // 必要なcsvdataの範囲を指定
-                            let dt_start:DateTime<Local>= Into::into(DateTime::parse_from_rfc3339(v[DBP_TIME_PERIOD_START].as_str().unwrap()).unwrap());
-                            let dt_end: DateTime<Local> = Into::into( DateTime::parse_from_rfc3339(v[DBP_TIME_PERIOD_END].as_str().unwrap()).unwrap());
-                            info!("dbp:time_period_start: {:?}", dt_start);
-                            info!("dbp:time_period_end: {:?}", dt_end);
-                            let duration = Duration::days(1);
-                            let pattern = data_set[DBP_PATTERN].as_str().unwrap();
+
 
                             // set needed date
                             let data_set_base_path = data_set[DBP_BASE_URL].as_str().unwrap_or_default().to_string();
-                            let data_set_path = format!("{}/{}",data_set_base_path.replace("file://", ""),"/2023/2023-04-02.csv");
-                            println!("data_set_path: {}", data_set_path);
+                            let year_str = dt_start.format("%Y").to_string();
+                            let date_str = dt_start.format("%Y-%m-%d").to_string();
+                            // どのデータもヘッダーが同じならこの実装でも良い
+                            let data_set_path = format!("{}/{}/{}.csv",data_set_base_path.replace("file://", ""),year_str, date_str);
                             let mut target_column_index: usize = 0;
+                            let csv_header = get_csv_header(&data_set_path).await.unwrap();
                             match get_csv_target_column_index(&data_set_path, target_column_value).await
                             {
                                 Ok(Some(index)) => {
@@ -224,13 +239,16 @@ async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
                                 Err(err) => eprintln!("Error: {}", err),
                             }
 
-                            let target_csv = utils::get_csv_files(&data_set_base_path, dt_start, dt_end, duration, pattern).await.unwrap();
+                            let target_csv = utils::get_csv_files(&data_set_base_path, dt_start, dt_end, duration, data_set_pattern).await.unwrap();
                             // println!("target_csv: {:?}", target_csv);
-                            
 
-                            match read_csv_data(target_csv, target_column_index, decimal_place).await {
+                            match brewing_csv_data(target_csv, target_column_index, decimal_place).await {
                                 Ok(converted_csv_data) => {
-                                    println!("{:?}", converted_csv_data);
+                                    // println!("{:?}", converted_csv_data);
+                                    match save_csv_data(csv_header, data_output_path, converted_csv_data, dt_start, dt_end, duration, data_output_path_pattern){
+                                        Ok(_) => info!("CSV data written successfully"),
+                                        _ => eprintln!("File Write Error"),
+                                    }
                                 }
                                 Err(e) => eprintln!("CSVデータの解析エラー: {}", e),
                             }
@@ -357,23 +375,95 @@ async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
     }
 }
 
-// 最終目標としては，複数のcsvのpath，start,end timeを受け取って，結合した値がほしい．
-// イメージとしては，以下
-// async fn read_csv_data(base_file_path: &str,file_path: Vec<&str>, column_index: usize, decimal_place: usize,)として，file_pathの要素分読み込む
-async fn read_csv_data(csv_data: Vec<StringRecord>, column_index: usize, decimal_place: usize,) -> Result<Vec<Vec<String>>, Box<dyn std::error::Error>> {
-    let mut converted_string_data: Vec<Vec<String>> = Vec::new();
-    for record in csv_data {
-        let mut column_data = Vec::new();
-        for (index, element) in record.iter().enumerate() {
-            let rounded_data;
-            if index == column_index {
-                rounded_data = data_brewer_micro::round_to_decimal_places(element.parse().unwrap(), decimal_place);
-                column_data.push(rounded_data.to_string());
-            } else {
-                column_data.push(element.to_owned());
+fn save_csv_data(header: StringRecord, store_path: &str, csv_body: Vec<Vec<Vec<String>>>, dt_start: DateTime<Local>, dt_end: DateTime<Local>, step: Duration, path_pattern: &str) -> Result<(), Box<dyn std::error::Error>>{
+    match store_path {
+        _ if store_path.starts_with(protocols::FILE) => {    // Origin: Local File System
+            let fs_org_template_path = store_path.replace(protocols::FILE, "");
+            match path_pattern{
+                "%Y/%Y-%m-%d.csv" => {
+                    let mut dt = dt_start;
+                    for csv_data_unit in csv_body{
+                        let year_str = dt.format("%Y").to_string();
+                        let date_str = dt.format("%Y-%m-%d").to_string();
+                        let data_set_path = format!("{}{}/{}.csv",fs_org_template_path, year_str,date_str);
+                        println!("file path: {}", data_set_path);
+                        // CSV形式の文字列に変換
+                        let csv_body_string: String = csv_data_unit
+                        .iter()
+                        .map(|row| row.join(","))
+                        .collect::<Vec<String>>()
+                        .join("\n");
+
+                        let mut csv_header_vec:Vec<&str> = Vec::new();
+                        for header_unit in &header{
+                            csv_header_vec.push(header_unit);
+                        }
+
+                        let mut csv_header = csv_header_vec.join(",");
+                        csv_header.push_str("\n");
+
+                        let csv_string =  format!("{}{}", csv_header, csv_body_string);
+
+                    
+                        // ファイルパスをPathBufに変換
+                        let parent_path_buf = PathBuf::from(data_set_path.clone());
+                        let parent_path: &str = {
+                            if let Some(parent) = parent_path_buf.parent() {
+                                parent.to_str().unwrap_or("")
+                            } else {
+                                ""
+                            }
+                        };
+                        
+                        println!("parent_path: {}", parent_path);
+                        match fs::create_dir_all(parent_path) {
+                            Ok(_) => println!("Directories created successfully (or already exist): {}", parent_path),
+                            Err(e) => error!("Error creating directories: {}", e),
+                        };
+    
+                        
+    
+                        let mut file = File::create(data_set_path)?;
+                        // let mut file = File::create("chincha.csv")?;
+                        // let mut file = File::create("/home/chincha/nict-dbp/nagoya_weather/2023/2023-04-02.csv")?;
+                        
+    
+                        let _ = file.write_all(csv_string.as_bytes())?;
+
+                        dt += step;
+                    }
+                
+                    Ok(())
+                    }
+                    _ => return Err("unknown path pattern".into()),
+                }
+            },
+            // _ if org_url.starts_with(protocols::FTP) => {},   // TODO: Implement this!
+            // _ if org_url.starts_with(protocols::HTTP) => {},  // TODO: Implement this!
+            // _ if org_url.starts_with(protocols::HTTPS) => {}, // TODO: Implement this!
+            _ => return Err("Unknown Protocol!".into()),
+            
+          }
+}
+
+async fn brewing_csv_data(csv_data: Vec<Vec<StringRecord>>, column_index: usize, decimal_place: usize,) -> Result<Vec<Vec<Vec<String>>>, Box<dyn std::error::Error>> {
+    let mut converted_string_data: Vec<Vec<Vec<String>>> = Vec::new();
+    for csv_data_unit in csv_data{
+        let mut row_data: Vec<Vec<String>> = Vec::new();
+        for record in csv_data_unit {
+            let mut row_data_unit: Vec<String> = Vec::new();
+            for (index, element) in record.iter().enumerate() {
+                let rounded_data;
+                if index == column_index {
+                    rounded_data = data_brewer_micro::round_to_decimal_places(element.parse().unwrap(), decimal_place);
+                    row_data_unit.push(rounded_data.to_string());
+                } else {
+                    row_data_unit.push(element.to_owned());
+                }
             }
+            row_data.push(row_data_unit);
         }
-        converted_string_data.push(column_data);
+        converted_string_data.push(row_data);
     }
 
     if converted_string_data.is_empty() {
@@ -383,16 +473,19 @@ async fn read_csv_data(csv_data: Vec<StringRecord>, column_index: usize, decimal
     }
 }
 
+async fn get_csv_header(file_path: &str) -> Result<StringRecord, Box<dyn std::error::Error>> {
+    let file = std::fs::File::open(file_path)?;
+    let mut csv_reader = csv::ReaderBuilder::new().from_reader(file);
+    let header_record = csv_reader.headers()?.clone();
+    Ok(header_record)
+}
+
 async fn get_csv_target_column_index(
     file_path: &str,
     column_name: &str,
 ) -> Result<Option<usize>, Box<dyn std::error::Error>> {
-    let file = std::fs::File::open(file_path)?;
-
-    let mut csv_reader = csv::ReaderBuilder::new().from_reader(file);
-
     // ヘッダーを取得
-    let header_record = csv_reader.headers()?.clone();
+    let header_record = get_csv_header(file_path).await?;
     info!("Header: {:?}", header_record);
     let target_column_index: Option<usize> =
         header_record.iter().position(|field| field == column_name);
