@@ -76,15 +76,9 @@ struct Args {
     log_level: String,
 }
 
-// #[derive(Debug)]
-// struct BoxedError(Box<dyn std::error::Error + Send>);
-
-// impl Error for BoxedError {}
-
 #[derive(Debug)]
 struct MyError(Box<dyn std::error::Error + Send>);
 
-// 新しいエラー型をFromトレイトを用いて生成する方法を実装します。
 impl From<reqwest::Error> for MyError {
     fn from(error: reqwest::Error) -> Self {
         MyError(Box::new(error) as Box<dyn std::error::Error + Send>)
@@ -118,33 +112,7 @@ struct Dataset {
     data: Vec<Data>,
 }
 
-static SX_ADDR: once_cell::sync::OnceCell<String> = once_cell::sync::OnceCell::new();
-static SX_SERVICE_CLIENT: async_once_cell::OnceCell<Arc<RwLock<sxutil::SXServiceClient>>> =
-    async_once_cell::OnceCell::new();
-
-async fn subscribe_mbus(
-    mbus_id: u64,
-    mbcb: fn(&sxutil::SXServiceClient, api::MbusMsg),
-    client_id: u64,
-) {
-    info!(
-        "Start Subscribing Mbus... mbus_id:{} self.id:{}",
-        mbus_id, client_id
-    );
-    SX_SERVICE_CLIENT
-        .get()
-        .unwrap()
-        .read()
-        .await
-        .subscribe_mbus(mbus_id, mbcb)
-        .await;
-}
-
-fn mbus_callback_subscriber(_sxsv_clt: &sxutil::SXServiceClient, mmsg: api::MbusMsg) {
-    info!("Received: {:?}", mmsg);
-}
-
-async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
+async fn demand_callback(dm: api::Demand) {
     match dm.demand_name.as_str() {
         DBP_RWD_BREWING_DEMAND => {
             let mut v: serde_json::Value = serde_json::from_str(dm.arg_json.as_str()).unwrap();
@@ -213,9 +181,6 @@ async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
                                 }
                             }
 
-                            // 必要なcsvdataの範囲を指定
-
-
                             // set needed date
                             let data_set_base_path = data_set[DBP_BASE_URL].as_str().unwrap_or_default().to_string();
                             let year_str = dt_start.format("%Y").to_string();
@@ -260,20 +225,6 @@ async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
                         SC_NAME: format!("Supply Message from SubscribeDemand mode node for Demand[{}]", v["schema:identifier"]),
                         "schema:identifier": v["schema:identifier"],
                     }).to_string();
-                    let sx_res = _sxsv_clt
-                        .propose_supply(&sxutil::SupplyOpts {
-                            id: 0,
-                            target: 0,
-                            name: DBP_RWD_BREWING_SUPPLY.to_string(),
-                            json: msg.clone(),
-                            cdata: api::Content { entity: vec![] },
-                        })
-                        .await;
-                    if sx_res > 0 {
-                        info!("Sent ProposeSupply msg, len: {}, id: {}", msg.len(), sx_res);
-                    } else {
-                        error!("Failed to send ProposeSupply msg");
-                    }
                 }
                 &_ => {
                     warn!("Ignore Demand: {:?} {:?}", dm.demand_name.as_str(), v);
@@ -286,68 +237,6 @@ async fn demand_callback(_sxsv_clt: &sxutil::SXServiceClient, dm: api::Demand) {
                 dm.demand_name.as_str(),
                 dm
             );
-            let idx = _sxsv_clt
-                .ni
-                .as_ref()
-                .unwrap()
-                .read()
-                .await
-                .node_state
-                .proposed_supply_index(dm.target_id);
-            if idx != -1 {
-                let mut confirm_result = false;
-                match _sxsv_clt.confirm(dm.id, dm.target_id).await {
-                    Ok(_) => {
-                        info!("Confirmed!");
-                        confirm_result = true;
-                    }
-                    Err(err) => {
-                        info!("Error: {:?}", err);
-                    }
-                };
-                if confirm_result {
-                    let client_id = _sxsv_clt.client_id;
-                    let idx: usize = idx as usize;
-                    let a = &_sxsv_clt
-                        .ni
-                        .as_ref()
-                        .unwrap()
-                        .read()
-                        .await
-                        .node_state
-                        .proposed_supply[idx];
-                    println!("{:?}", a);
-                    tokio::spawn(subscribe_mbus(
-                        dm.mbus_id,
-                        mbus_callback_subscriber,
-                        client_id,
-                    ));
-                    info!(
-                        "Sending Mbus msg... mbus_id:{}, self.id:{}, target:{}",
-                        dm.mbus_id, client_id, dm.sender_id
-                    );
-                    _sxsv_clt
-                        .send_mbus_msg(
-                            dm.mbus_id,
-                            api::MbusMsg {
-                                msg_id: 0,    // automatically filled
-                                sender_id: 0, // automatically filled
-                                target_id: 0,
-                                mbus_id: dm.mbus_id,
-                                msg_type: 0,
-                                msg_info: "data".to_string(),
-                                arg_json: "".to_string(),
-                                cdata: Some(api::Content {
-                                    entity: vec![3, 4, 5],
-                                }),
-                            },
-                        )
-                        .await;
-                    info!("Sent Mbus msg!");
-                }
-            } else {
-                info!("unmatch id. dm.target_id:{}", dm.target_id);
-            }
         }
     }
 }
@@ -361,82 +250,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let start_time = Local::now();
     info!("Started Program at {}", start_time.format("%F %T %:z"));
-
-    debug!(
-        "Using Synerex Config: Node: {}, Synerex: {}",
-        args.node_addr, args.sx_addr
-    );
-
-    // Set your target channel types and nm here.
-    let channel_types = vec![synerex_proto::JSON_DATA_SVC];
-    let nm = String::from(format!("BrewerTemp:{}", args.mode));
-
-    // Register node and acquire Synerex server address.
-    let sx_addr = match sxutil::register_node(
-        String::from("http://") + args.node_addr.as_str(),
-        nm.clone(),
-        channel_types,
-        None,
-    )
-    .await
-    {
-        Ok(srv) => {
-            tokio::spawn(sxutil::start_keep_alive_with_cmd(None));
-            if args.sx_addr != "use_default" {
-                args.sx_addr
-            } else {
-                srv
-            }
-        }
-        Err(err) => {
-            error!("Failed to connect Synerex-Node server. {}", err);
-            err
-        }
-    };
-    let set_result = SX_ADDR.set(sx_addr);
-    debug!("SX_ADDR: {:?} ({:?})", SX_ADDR.get(), set_result);
-
-    // Connect to Synerex server.
-    let client =
-        sxutil::grpc_connect_server(String::from("http://") + SX_ADDR.get().unwrap().as_str())
-            .await; // sxServerAddress
-    debug!(
-        "SXSynerexClient: {:?} {}",
-        client,
-        SX_ADDR.get().unwrap().as_str()
-    );
-    if client.is_none() {
-        error!("Failed to connect Synerex server.");
-        std::process::exit(1);
-    }
-
-    // Initialize Synerex service client.
-    let arg_json = String::from(format!("{{{}}}", nm));
-    SX_SERVICE_CLIENT
-        .get_or_init(async {
-            let sx_service_client = sxutil::new_sx_service_client(
-                client.unwrap(),
-                synerex_proto::JSON_DATA_SVC,
-                arg_json,
-            )
-            .await;
-            Arc::new(RwLock::from(sx_service_client))
-        })
-        .await;
-    debug!(
-        "SXServiceClient: {:?}",
-        SX_SERVICE_CLIENT.get().unwrap().read().await
-    );
-
-    let dmcb: sxutil::DemandHandler =
-        Box::pin(|sxsv_clt, dm| Box::pin(demand_callback(sxsv_clt, dm)));
-
-    let _loop_flag =
-        sxutil::simple_subscribe_demand(Arc::clone(&*SX_SERVICE_CLIENT.get().unwrap()), dmcb);
-
-    loop {
-        tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
-    }
 
     let finish_time = Local::now();
     info!("Finished Program at {}", finish_time.format("%F %T %:z"));
