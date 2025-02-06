@@ -8,20 +8,17 @@ use std::env;
 // Ecternal Library
 // use serde_json::{json, Result};
 // use serde_json::{Result};
-use chrono::{DateTime, Duration, Local};
+use chrono::Local;
 use clap::Parser;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-
-// Synerex Library
-use synerex_api::api;
+use serde_json::{Map, Value}; 
 
 use json_ld_utils::{
     load_json_ld, scan_json_ld_obj, AT_CONTEXT, AT_ID, AT_TYPE, DBP_BASE_URL, DBP_BREWER_INFO,
     DBP_BREWER_INPUT, DBP_BREWER_OUTPUT_STORE, DBP_BREWING_ARGUMENT, DBP_DATASET, DBP_KEY,
     DBP_PATTERN, DBP_RWD_BREWING_DEMAND, DBP_RWD_BREWING_SUPPLY, DBP_TIME_PERIOD_END,
-    DBP_TIME_PERIOD_START, SC_DISTRIBUTION, SC_NAME, SC_VALUE,
+    DBP_TIME_PERIOD_START, SC_DISTRIBUTION, SC_NAME, SC_VALUE, SC_DATASET
 };
+use utils::extract_data_sets;
 
 mod protocols;
 mod utils;
@@ -47,8 +44,49 @@ struct Args {
     log_level: String,
 }
 
-async fn process_demand(json_ld: &str) {
-    let loaded_json_ld = load_json_ld(json_ld, 6, false).await.unwrap();
+fn get_brewing_arguments(v: &Map<String, Value> )-> Result<Vec<Map<String, Value>>, Box<dyn std::error::Error>> {
+    let mut brewing_arguments_array: Vec<Map<String, Value>> = Vec::new(); 
+    if let Some(brewing_argument) = v[DBP_BREWING_ARGUMENT].as_array() {
+        for arg in brewing_argument {
+            if let Some(key) = arg[DBP_KEY].as_str() {
+                if key == "target_column_key" {
+                    println!("target_column_key is detected");
+                    if let Some(value) = arg[SC_VALUE].as_str() {
+                        let mut map: Map<String, Value> = Map::new();
+                        map.insert(key.to_string(), Value::String(value.to_string())); 
+                        brewing_arguments_array.push(map);
+                    }
+                }
+                if key == "decimal_place" {
+                    println!("decimal_place is detected");
+                    if let Some(value) = arg[SC_VALUE].as_i64() {
+                        match TryInto::<usize>::try_into(value) {
+                            Ok(value_usize) => {
+                                println!("value_usize: {}", value_usize);
+                                let mut map: Map<String, Value> = Map::new();
+                                map.insert(key.to_string(), Value::Number(value_usize.into())); 
+                                brewing_arguments_array.push(map);
+
+                            }
+                            Err(_) => {
+                                eprintln!("Cannot convert negative i64 to usize");
+                                return Err("Error: decimal_place is missing".into());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return Ok(brewing_arguments_array);
+    }
+    else{
+        eprintln!("Error: DBP_BREWING_ARGUMENT is missing");
+        return Err("Error: DBP_BREWING_ARGUMENT is missing".into());
+    }
+}
+
+async fn process_demand(json_ld: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let loaded_json_ld: serde_json::Map<String, serde_json::Value> = load_json_ld(json_ld, 6, false).await.unwrap();
     info!(
         "{} Scanned Message: {:?}",
         DBP_RWD_BREWING_DEMAND, loaded_json_ld
@@ -57,38 +95,61 @@ async fn process_demand(json_ld: &str) {
     match loaded_json_ld[DBP_BREWER_INFO][SC_NAME].as_str().unwrap() {
         "roundOff" => {
             println!("This is demand for round_to_decimal_places program");
-            // TODO: Implement multiple data_set processing
-            let data_set = match loaded_json_ld[DBP_BREWER_INPUT][0]["schema:dataset"]
-                [SC_DISTRIBUTION][0]
-                .as_object()
-            {
-                Some(data_set) => data_set,
-                None => {
-                    eprintln!("Error: DATASET is missing");
-                    return;
-                }
-            };
-            info!("data_set: {:?}", data_set);
 
-            let data_set_pattern = match data_set[DBP_PATTERN].as_str() {
-                Some(pattern) => pattern,
-                None => {
-                    eprintln!("Error: DBP_PATTERN is missing");
-                    return;
+            let brewing_arguments= match get_brewing_arguments(&loaded_json_ld){
+                Ok(brewing_arguments) => brewing_arguments,
+                Err(e) => {
+                    eprintln!("Failed to extract brewing_arguments: {}", e);
+                    return Err(e);
                 }
             };
-            println!("data_set_pattern: {:?}", data_set_pattern);
-            match data_set_pattern {
-                "%Y/%Y-%m-%d.csv" => {
-                    println!("data_set_pattern: %Y/%Y-%m-%d.csv");
+            info!("brewing_arguments: {:?}", brewing_arguments);
+
+            let data_sets = match extract_data_sets(&loaded_json_ld) {
+                Ok(datasets) => datasets,
+                Err(e) => {
+                    eprintln!("Failed to extract datasets: {}", e);
+                    return Err(e);
                 }
-                _ => {
-                    eprintln!("Error: Unknown data_set_pattern");
+            };
+            info!("data_sets: {:?}", data_sets);
+
+            let mut data_set_patterns: Vec<String> = Vec::new();
+            
+            for data_set in data_sets {
+                info!("data_set: {:?}", data_set);
+                if let Some(data_set_array) = data_set.as_array() {
+                    info!("data_set_object: {:?}", data_set_array);
+                    for data_set_object in data_set_array {
+                        if let Some(pattern_value) =
+                            data_set_object.get(DBP_PATTERN).and_then(|v| v.as_str())
+                        {
+                            data_set_patterns.push(pattern_value.to_string());
+                        } else {
+                            eprintln!("Error: DBP_PATTERN is missing");
+                            return Err("Error: DBP_PATTERN is missing".into());
+                        }
+                    }
+                }
+                println!("data_set_patterns: {:?}", data_set_patterns);
+                for data_set_pattern in data_set_patterns.clone() {
+                    match data_set_pattern.as_str() {
+                        "%Y/%Y-%m-%d.csv" => {
+                            println!("data_set_pattern: %Y/%Y-%m-%d.csv");
+                        }
+                        _ => {
+                            eprintln!("Error: Unknown data_set_pattern");
+                            return Err("Error: Unknown data_set_pattern".into());
+                        }
+                    }
                 }
             }
+
+            Ok(())
         }
         _ => {
             println!("This is NOT demand for this program");
+            return Err("This is NOT demand for this program".into());
         }
     }
 }
@@ -104,7 +165,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Started Program at {}", start_time.format("%F %T %:z"));
 
     println!("Received json_ld: {}", args.json_ld);
-    process_demand(args.json_ld.as_str()).await;
+    process_demand(args.json_ld.as_str()).await?;
     let finish_time = Local::now();
     info!("Finished Program at {}", finish_time.format("%F %T %:z"));
     Ok(())
