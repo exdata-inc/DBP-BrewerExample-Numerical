@@ -4,11 +4,12 @@ extern crate env_logger as logger;
 
 // Standard Library
 use std::env;
+use regex::Regex;
 
 // Ecternal Library
 // use serde_json::{json, Result};
 // use serde_json::{Result};
-use chrono::Local;
+use chrono::{DateTime, Duration, Local};
 use clap::Parser;
 use serde_json::{Map, Value}; 
 
@@ -44,6 +45,7 @@ struct Args {
     log_level: String,
 }
 
+// TODO: Implement the function to extract ANY brewing arguments
 fn get_brewing_arguments(v: &Map<String, Value> )-> Result<Vec<Map<String, Value>>, Box<dyn std::error::Error>> {
     let mut brewing_arguments_array: Vec<Map<String, Value>> = Vec::new(); 
     if let Some(brewing_argument) = v[DBP_BREWING_ARGUMENT].as_array() {
@@ -85,17 +87,58 @@ fn get_brewing_arguments(v: &Map<String, Value> )-> Result<Vec<Map<String, Value
     }
 }
 
+fn extract_minimum_unit(output_pattern: &str) -> Option<Duration> {
+    let re = Regex::new(r"%([YmdHMS])").unwrap_or_else(|e| {
+        eprintln!("Failed to compile regex: {}", e);
+        std::process::exit(1);
+    });
+    let captures: Vec<_> = re.captures_iter(output_pattern).collect();
+
+    let mut min_duration: Option<Duration> = None;
+
+    for capture in captures {
+        let duration = match &capture[1] {
+            "Y" => Some(Duration::days(365)),
+            "m" => Some(Duration::days(30)),
+            "d" => Some(Duration::days(1)),
+            "H" => Some(Duration::hours(1)),
+            "M" => Some(Duration::minutes(1)),
+            "S" => Some(Duration::seconds(1)),
+            _ => None,
+        };
+        
+        if let Some(d) = duration {
+            min_duration = match min_duration {
+                Some(existing) => Some(if d < existing { d } else { existing }),
+                None => Some(d),
+            };
+        }
+    }
+
+    min_duration
+}
+
 async fn process_demand(json_ld: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let loaded_json_ld: serde_json::Map<String, serde_json::Value> = load_json_ld(json_ld, 6, false).await.unwrap();
+    let loaded_json_ld: serde_json::Map<String, serde_json::Value> = load_json_ld(json_ld, 6, false).await
+        .unwrap_or_else(|e| {
+            eprintln!("Failed to load JSON-LD: {}", e);
+            std::process::exit(1);
+        });
     info!(
         "{} Scanned Message: {:?}",
         DBP_RWD_BREWING_DEMAND, loaded_json_ld
     );
 
-    match loaded_json_ld[DBP_BREWER_INFO][SC_NAME].as_str().unwrap() {
+    let brewing_schema_name = loaded_json_ld[DBP_BREWER_INFO][SC_NAME].as_str().unwrap_or_else(||{
+        eprintln!("Failed to extract brewing schema name");
+        std::process::exit(1);
+    });
+
+    match brewing_schema_name {
         "roundOff" => {
             println!("This is demand for round_to_decimal_places program");
 
+            // Extract brewing arguments
             let brewing_arguments= match get_brewing_arguments(&loaded_json_ld){
                 Ok(brewing_arguments) => brewing_arguments,
                 Err(e) => {
@@ -105,6 +148,38 @@ async fn process_demand(json_ld: &str) -> Result<(), Box<dyn std::error::Error>>
             };
             info!("brewing_arguments: {:?}", brewing_arguments);
 
+            // Extract output information
+            let output_path = loaded_json_ld[DBP_BREWER_OUTPUT_STORE][DBP_BASE_URL]
+                .as_str()
+                .ok_or("Error: DBP_BASE_URL is missing")?;
+            let data_output_path_pattern = loaded_json_ld[DBP_BREWER_OUTPUT_STORE][DBP_PATTERN]
+                .as_str()
+                .ok_or("Error: DBP_PATTERN is missing")?;
+            let dt_start: DateTime<Local> = Into::into(
+                DateTime::parse_from_rfc3339(
+                    loaded_json_ld[DBP_TIME_PERIOD_START]
+                    .as_str()
+                    .ok_or("Error: DBP_TIME_PERIOD_START is missing")?
+                ).map_err(|_| "Error: Invalid date format for DBP_TIME_PERIOD_START")?
+            );
+            let dt_end: DateTime<Local> = Into::into(
+                DateTime::parse_from_rfc3339(
+                    loaded_json_ld[DBP_TIME_PERIOD_END]
+                    .as_str()
+                    .ok_or("Error: DBP_TIME_PERIOD_END is missing")?
+                ).map_err(|_| "Error: Invalid date format for DBP_TIME_PERIOD_END")?
+            );
+            let duration = extract_minimum_unit(data_output_path_pattern)
+                .ok_or("Error: Invalid output pattern")?;
+
+            info!("output_path: {}", output_path);
+            info!("data_output_path_pattern: {}", data_output_path_pattern);
+            info!("dt_start: {}", dt_start);
+            info!("dt_end: {}", dt_end);
+            info!("duration: {:?}", duration);
+
+
+            // Extract data_sets
             let data_sets = match extract_data_sets(&loaded_json_ld) {
                 Ok(datasets) => datasets,
                 Err(e) => {

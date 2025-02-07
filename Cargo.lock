@@ -249,6 +249,7 @@ dependencies = [
  "prost-helper",
  "prost-serde",
  "prost-types 0.12.6",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",
