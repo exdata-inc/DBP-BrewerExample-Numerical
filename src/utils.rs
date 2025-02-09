@@ -338,7 +338,6 @@ pub fn extract_data_sets(
 
     for element in base_array {
         if let Some(dataset_object) = element.get(SC_DATASET).and_then(|v| v.as_object()) {
-            info!("dataset_object: {:?}", dataset_object);
             if let Some(distribution_array) = dataset_object.get(SC_DISTRIBUTION) {
                 data_sets.push(distribution_array.clone());
             }
@@ -346,4 +345,23 @@ pub fn extract_data_sets(
     }
 
     Ok(data_sets)
+}
+
+pub fn create_csv_data(csv_data_unit: Vec<Vec<String>>, header: &StringRecord)-> String{
+    let csv_body_string: String = csv_data_unit
+    .iter()
+    .map(|row| row.join(","))
+    .collect::<Vec<String>>()
+    .join("\n");
+
+    let mut csv_header_vec:Vec<&str> = Vec::new();
+    for header_unit in header.iter(){
+        csv_header_vec.push(header_unit);
+    }
+
+    let mut csv_header = csv_header_vec.join(",");
+    csv_header.push_str("\n");
+
+    let csv_string =  format!("{}{}", csv_header, csv_body_string);
+    csv_string
 }
