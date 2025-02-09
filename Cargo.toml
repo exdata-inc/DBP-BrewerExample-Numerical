@@ -21,9 +21,6 @@ prost-helper = "0.7.0"
 prost-types = "0.12.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sxutil = { git = "https://github.com/exdata-inc/synerex_sxutil/", rev = "2052bb076c13aea67f7de82e2f787ae856da0e14"}
-synerex_api = { git = "https://github.com/exdata-inc/synerex_api.git", rev = "1e3c21262c2be12cdaf919f6020a8893b5cb4578"}
-synerex_proto = { git = "https://github.com/exdata-inc/synerex_proto.git", rev = "a2cad4f8278c4c5ceb4d73f97fd5e5d5c3ffda82"}
 reqwest = "0.11.18"
 tokio = { version = "1.32.0", features = ["full"] }
 regex = "1.11.1"
