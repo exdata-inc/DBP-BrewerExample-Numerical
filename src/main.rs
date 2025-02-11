@@ -112,6 +112,87 @@ fn extract_minimum_unit(output_pattern: &str) -> Option<Duration> {
     min_duration
 }
 
+fn brewing_csv_data(
+    pattern: &str,
+    data_set_base_path: &str,
+    brewing_arguments: &Vec<Map<String, Value>>,
+    output_path: &str,
+    dt_start: &DateTime<Local>,
+    dt_end: &DateTime<Local>,
+    duration: &Duration,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match pattern {
+        "%Y/%Y-%m-%d.csv" => {
+            match data_set_base_path {
+                _ if data_set_base_path.starts_with(protocols::FILE) => { 
+                    let file_path = data_set_base_path.to_string().replace(protocols::FILE, "");
+                    let mut dt = *dt_start;
+                    while dt <= *dt_end {
+                            let year_str = dt.format("%Y").to_string();
+                            let date_str = dt.format("%Y-%m-%d").to_string();
+                            let data_set_path = format!("{}{}/{}.csv",file_path, year_str, date_str);
+                            info!("data_set_path: {}", data_set_path);
+                            let file = std::fs::File::open(&data_set_path).map_err(|e| {
+                                eprintln!("Error opening file {}: {}", data_set_path, e);
+                                Box::<dyn std::error::Error>::from("Error: Unable to open file")
+                            })?;
+                            let mut csv_reader = csv::ReaderBuilder::new().from_reader(file);
+                            let header_record = csv_reader.headers()?.clone();
+                            info!("header_record: {:?}", header_record);
+                            let mut brewed_data: Vec<Vec<String>> = Vec::new(); 
+                            for arg in brewing_arguments {
+                                if let Some(value) = arg.get("target_column_key") {
+                                    let target_key = value.as_str().unwrap_or("");
+                                    if header_record.iter().any(|h| h == target_key) {
+                                        info!("Found matching target_column_key in header: {}", target_key);
+                                        for record in csv_reader.records() {
+                                            let record = record?;
+                                            let mut brewed_new_record: Vec<String> = record.iter().map(|s| s.to_string()).collect();
+                                            if let Some(record_value) = record.get(header_record.iter().position(|h| h == target_key).unwrap()) {
+                                                info!("Corresponding record value: {}", record_value);
+                                                let decimal_place = value.as_u64().unwrap_or(0);
+                                                let brewed_value = data_brewer_micro::round_to_decimal_places(record_value.parse::<f64>()?, decimal_place as usize); 
+                                                info!("brewed_value: {}", brewed_value);
+                                                brewed_new_record[header_record.iter().position(|h| h == target_key).unwrap()] = brewed_value.to_string();
+                                                brewed_data.push(brewed_new_record); 
+                                            }
+                                        }
+                                    } else {
+                                        info!("No matching target_column_key in header: {}", target_key);
+                                    }
+                                }
+                            }
+                            info!("brewed_data: {:?}", brewed_data);
+
+                            // TODO: Implement other output formats
+                            let brewed_info_output_path = output_path.to_string().replace(protocols::FILE, "");
+                            let data_set_output_path = format!("{}{}/{}.csv", brewed_info_output_path, year_str, date_str);
+                            info!("data_set_output_path: {}", data_set_output_path);
+                            let brewed_csv_data = utils::create_csv_data(brewed_data, &header_record);
+                            info!("brewed_csv_data: {:?}", brewed_csv_data);
+                            std::fs::write(data_set_output_path, brewed_csv_data)?;
+
+                            dt += *duration;
+                        }
+                        Ok(())
+                    }
+
+                // _ if  data_set_base_path.starts_with(protocols::FTP) => {},   // TODO: Implement this!
+                // _ if  data_set_base_path.starts_with(protocols::HTTP) => {},  // TODO: Implement this!
+                // _ if  data_set_base_path.starts_with(protocols::HTTPS) => {}, // TODO: Implement this!
+                _ => {
+                    eprintln!("Error: Unknown data_set_pattern");
+                    return Err("Error: Unknown data_set_pattern".into());
+                }
+            }
+        }
+        _ => {
+            eprintln!("Error: Unknown data_set_pattern");
+            return Err("Error: Unknown data_set_pattern".into());
+        }
+    }
+}
+
 async fn process_demand(json_ld: &str) -> Result<(), Box<dyn std::error::Error>> {
     let loaded_json_ld: serde_json::Map<String, serde_json::Value> = load_json_ld(json_ld, 6, false).await
         .unwrap_or_else(|e| {
@@ -182,8 +263,6 @@ async fn process_demand(json_ld: &str) -> Result<(), Box<dyn std::error::Error>>
                 }
             };
             info!("data_sets: {:?}", data_sets);
-
-            let mut data_set_patterns: Vec<String> = Vec::new();
             
             for data_set in data_sets {
                 if let Some(data_set_array) = data_set.as_array() {
@@ -191,83 +270,31 @@ async fn process_demand(json_ld: &str) -> Result<(), Box<dyn std::error::Error>>
                         if let Some(data_set_base_path) = data_set_object.get(DBP_BASE_URL).and_then(|v| v.as_str())
                         {
                             if let Some(pattern_value) =
-                                data_set_object.get(DBP_PATTERN).and_then(|v| v.as_str())
-                            {
-                                data_set_patterns.push(pattern_value.to_string());
-                                match pattern_value {
-                                    "%Y/%Y-%m-%d.csv" => {
-                                        info!("data_set_pattern: %Y/%Y-%m-%d.csv");
-                                        match data_set_base_path {
-                                            _ if data_set_base_path.starts_with(protocols::FILE) => { 
-                                                let file_path = data_set_base_path.to_string().replace(protocols::FILE, "");
-                                                let mut dt = dt_start;
-                                                while dt <= dt_end {
-                                                    match pattern_value{
-                                                        "%Y/%Y-%m-%d.csv" => {
-                                                            let year_str = dt.format("%Y").to_string();
-                                                            let date_str = dt.format("%Y-%m-%d").to_string();
-                                                            let data_set_path = format!("{}{}/{}.csv",file_path, year_str, date_str);
-                                                            info!("data_set_path: {}", data_set_path);
-                                                            let file = std::fs::File::open(&data_set_path).map_err(|e| {
-                                                                eprintln!("Error opening file {}: {}", data_set_path, e);
-                                                                Box::<dyn std::error::Error>::from("Error: Unable to open file")
-                                                            })?;
-                                                            let mut csv_reader = csv::ReaderBuilder::new().from_reader(file);
-                                                            let header_record = csv_reader.headers()?.clone();
-                                                            info!("header_record: {:?}", header_record);
-                                                            let mut brewed_data: Vec<Vec<String>> = Vec::new(); 
-                                                            for arg in &brewing_arguments {
-                                                                if let Some(value) = arg.get("target_column_key") {
-                                                                    let target_key = value.as_str().unwrap_or("");
-                                                                    if header_record.iter().any(|h| h == target_key) {
-                                                                        info!("Found matching target_column_key in header: {}", target_key);
-                                                                        for record in csv_reader.records() {
-                                                                            let record = record?;
-                                                                            let mut brewed_new_record: Vec<String> = record.iter().map(|s| s.to_string()).collect();
-                                                                            if let Some(record_value) = record.get(header_record.iter().position(|h| h == target_key).unwrap()) {
-                                                                                info!("Corresponding record value: {}", record_value);
-                                                                                let decimal_place = value.as_u64().unwrap_or(0);
-                                                                                let brewed_value = data_brewer_micro::round_to_decimal_places(record_value.parse::<f64>()?, decimal_place as usize); 
-                                                                                info!("brewed_value: {}", brewed_value);
-                                                                                brewed_new_record[header_record.iter().position(|h| h == target_key).unwrap()] = brewed_value.to_string();
-                                                                                brewed_data.push(brewed_new_record); 
-                                                                            }
-                                                                        }
-                                                                    } else {
-                                                                        info!("No matching target_column_key in header: {}", target_key);
-                                                                    }
-                                                                }
-                                                            }
-                                                            info!("brewed_data: {:?}", brewed_data);
-
-                                                            // TODO: Implement other output formats
-                                                            let brewed_info_output_path = output_path.to_string().replace(protocols::FILE, "");
-                                                            let data_set_output_path = format!("{}{}/{}.csv", brewed_info_output_path, year_str, date_str);
-                                                            info!("data_set_output_path: {}", data_set_output_path);
-                                                            let brewed_csv_data = utils::create_csv_data(brewed_data, &header_record);
-                                                            info!("brewed_csv_data: {:?}", brewed_csv_data);
-                                                            std::fs::write(data_set_output_path, brewed_csv_data)?;
-
-                                                            dt += duration;
-                                                        }
-                                                        _ => return Err("unknown path pattern".into()),
-                                                      }
-                                                    }
-                                                }
-                                            // _ if  data_set_base_path.starts_with(protocols::FTP) => {},   // TODO: Implement this!
-                                            // _ if  data_set_base_path.starts_with(protocols::HTTP) => {},  // TODO: Implement this!
-                                            // _ if  data_set_base_path.starts_with(protocols::HTTPS) => {}, // TODO: Implement this!
-                                            _ => {
-                                                eprintln!("Error: Unknown data_set_pattern");
-                                                return Err("Error: Unknown data_set_pattern".into());
+                            data_set_object.get(DBP_PATTERN).and_then(|v| v.as_str())
+                        {
+                            match pattern_value {
+                                pattern if pattern == data_output_path_pattern => {
+                                    if pattern.ends_with(".csv") {
+                                        info!("data_set_pattern: {}", pattern);
+                                        match brewing_csv_data(pattern, data_set_base_path, &brewing_arguments, output_path, &dt_start, &dt_end, &duration) {
+                                            Ok(_) => {
+                                                info!("CSV data processed successfully for {}", data_set_base_path);
+                                            }
+                                            Err(e) => {
+                                                error!("Error processing CSV data for {}: {}", data_set_base_path, e);
+                                                return Err(e);
                                             }
                                         }
-                                    }
-                                    _ => {
+                                    } else {
                                         eprintln!("Error: Unknown data_set_pattern");
                                         return Err("Error: Unknown data_set_pattern".into());
                                     }
                                 }
+                                _ => {
+                                    info!("data_set_pattern: {} does not match data_output_path_pattern: {}", pattern_value, data_output_path_pattern);
+                                    return Err("Error: data_set_pattern does not match data_output_path_pattern".into()); 
+                                }
+                            }
                         } else {
                             eprintln!("Error: DBP_BASE_URL is missing");
                             return Err("Error: DBP_BASE_URL is missing".into());
