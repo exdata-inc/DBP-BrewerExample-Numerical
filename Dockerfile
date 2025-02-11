@@ -1,9 +1,18 @@
-FROM rust:1.83
+FROM rust:latest AS builder
 
-WORKDIR /app
+WORKDIR /usr/src/app
 
-COPY Cargo.toml Cargo.lock ./
+COPY . .
 
 RUN apt-get update && apt-get install -y protobuf-compiler build-essential
 
-CMD ["tail", "-f", "/dev/null"]
+RUN cargo build --release
+
+FROM rust:latest
+
+WORKDIR /app
+
+COPY --from=builder /usr/src/app/target/release/dbp-brewer-example-numerical /usr/local/bin/dbp-brewer-example-numerical
+
+ENTRYPOINT ["dbp-brewer-example-numerical"]
+CMD []

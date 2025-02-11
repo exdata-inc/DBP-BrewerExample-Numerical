@@ -1,5 +1,5 @@
 [package]
-name = "brewer-template"
+name = "dbp-brewer-example-numerical"
 version = "0.1.0"
 edition = "2021"
 
