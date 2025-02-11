@@ -112,6 +112,27 @@ fn extract_minimum_unit(output_pattern: &str) -> Option<Duration> {
     min_duration
 }
 
+fn store_brewed_csv_data(brewed_data: Vec<Vec<String>>, header_record: &csv::StringRecord, output_path: &str, year_str: &str, date_str: &str) -> Result<(), Box<dyn std::error::Error>> {
+    match output_path {
+        _ if output_path.starts_with(protocols::FILE) => { 
+            let brewed_info_output_path = output_path.to_string().replace(protocols::FILE, "");
+            let data_set_output_path = format!("{}{}/{}.csv", brewed_info_output_path, year_str, date_str);
+            info!("data_set_output_path: {}", data_set_output_path);
+            let brewed_csv_data = utils::create_csv_data(brewed_data, header_record);
+            info!("brewed_csv_data: {:?}", brewed_csv_data);
+            std::fs::write(data_set_output_path, brewed_csv_data)?;
+            Ok(())
+        }
+        // _ if  data_set_base_path.starts_with(protocols::FTP) => {},   // TODO: Implement this!
+        // _ if  data_set_base_path.starts_with(protocols::HTTP) => {},  // TODO: Implement this!
+        // _ if  data_set_base_path.starts_with(protocols::HTTPS) => {}, // TODO: Implement this!
+        _ => {
+            eprintln!("Error: Unknown output_path pattern");
+            return Err("Error: Unknown output_path pattern".into());
+        }
+    }
+}
+
 fn brewing_csv_data(
     pattern: &str,
     data_set_base_path: &str,
@@ -164,13 +185,15 @@ fn brewing_csv_data(
                             }
                             info!("brewed_data: {:?}", brewed_data);
 
-                            // TODO: Implement other output formats
-                            let brewed_info_output_path = output_path.to_string().replace(protocols::FILE, "");
-                            let data_set_output_path = format!("{}{}/{}.csv", brewed_info_output_path, year_str, date_str);
-                            info!("data_set_output_path: {}", data_set_output_path);
-                            let brewed_csv_data = utils::create_csv_data(brewed_data, &header_record);
-                            info!("brewed_csv_data: {:?}", brewed_csv_data);
-                            std::fs::write(data_set_output_path, brewed_csv_data)?;
+                            match store_brewed_csv_data(brewed_data, &header_record, output_path, &year_str, &date_str){
+                                Ok(_) => {
+                                    info!("CSV data stored successfully for {}", output_path);
+                                }
+                                Err(e) => {
+                                    error!("Error storing CSV data for {}: {}", output_path, e);
+                                    return Err(e);
+                                }
+                            }
 
                             dt += *duration;
                         }
@@ -192,6 +215,8 @@ fn brewing_csv_data(
         }
     }
 }
+
+
 
 async fn process_demand(json_ld: &str) -> Result<(), Box<dyn std::error::Error>> {
     let loaded_json_ld: serde_json::Map<String, serde_json::Value> = load_json_ld(json_ld, 6, false).await
